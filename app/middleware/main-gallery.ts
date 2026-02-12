@@ -6,10 +6,12 @@ export default defineNuxtRouteMiddleware(async () => {
   }
 
   const { modules, refreshModules } = useModules();
-  await refreshModules();
+  await refreshModules(true);
 
   const gallery = modules.value.find((module) => module.slug === "gallery");
-  if (!gallery?.installed || !gallery?.isMain) {
+  const merch = modules.value.find((module) => module.slug === "merch");
+  const galleryOrMerchMain = !!(gallery?.installed && gallery?.isMain) || !!(merch?.installed && merch?.isMain);
+  if (!galleryOrMerchMain) {
     return navigateTo("/");
   }
 });
