@@ -70,7 +70,7 @@
                 class="text-lg"
                 :class="[
                   localTitle ? 'text-white' : 'text-white/50',
-                  isAuthenticated ? 'cursor-pointer hover:text-white' : ''
+                  isSuperuser ? 'cursor-pointer hover:text-white' : ''
                 ]"
                 @click="startTitleEdit"
               >
@@ -98,7 +98,7 @@
             >
               {{ tag.name }}
               <button
-                v-if="isAuthenticated"
+                v-if="isSuperuser"
                 @click.stop="removeTag(tag)"
                 class="text-white/70 hover:text-white"
                 aria-label="Remove tag"
@@ -119,7 +119,7 @@
               <span>Full Res</span>
             </button>
           </div>
-          <div v-if="isAuthenticated" class="mt-3 flex items-center gap-2">
+          <div v-if="isSuperuser" class="mt-3 flex items-center gap-2">
             <input
               v-model="tagInput"
               type="text"
@@ -143,7 +143,7 @@
                 <span
                   v-if="!isEditingLocation"
                   class="text-white/70"
-                  :class="isAuthenticated ? 'cursor-pointer hover:text-white' : ''"
+                  :class="isSuperuser ? 'cursor-pointer hover:text-white' : ''"
                   @click="startLocationEdit"
                 >
                   {{ locationDisplayText }}
@@ -225,6 +225,8 @@
 
 <script setup>
 import { pb } from '#imports';
+import { GALLERY_COLLECTIONS } from '~/utils/collections';
+import { authUtils } from '~/utils/auth';
 import { computed, onMounted, onUnmounted, ref, watch, nextTick } from 'vue';
 import { useRouter } from 'vue-router';
 
@@ -242,12 +244,13 @@ const props = defineProps({
 const emit = defineEmits(['close', 'navigate', 'tags-updated']);
 
 const router = useRouter();
+const { toGalleryPath } = useGalleryRoutes();
 const tags = ref([]);
 const tagInput = ref('');
 const isMetadataExpanded = ref(false);
 const infoContainer = ref(null);
 const containerMinHeight = ref('auto');
-const isAuthenticated = computed(() => pb.authStore.isValid);
+const isSuperuser = computed(() => authUtils.isSuperuser());
 const fullSizeRequested = ref(false);
 const fullSizeLoading = ref(false);
 const fullSizeLoaded = ref(false);
@@ -261,10 +264,10 @@ const titleSaveTimer = ref(null);
 const locationSaveTimer = ref(null);
 
 const displayTitle = computed(() => localTitle.value || props.photo?.title || 'Photo');
-const showTitle = computed(() => isAuthenticated.value || !!localTitle.value);
-const showLocation = computed(() => isAuthenticated.value || !!localLocation.value);
-const titleDisplayText = computed(() => localTitle.value || (isAuthenticated.value ? 'Add title' : ''));
-const locationDisplayText = computed(() => localLocation.value || (isAuthenticated.value ? 'Add location' : ''));
+const showTitle = computed(() => isSuperuser.value || !!localTitle.value);
+const showLocation = computed(() => isSuperuser.value || !!localLocation.value);
+const titleDisplayText = computed(() => localTitle.value || (isSuperuser.value ? 'Add title' : ''));
+const locationDisplayText = computed(() => localLocation.value || (isSuperuser.value ? 'Add location' : ''));
 
 // Get current photo index
 const currentIndex = computed(() => {
@@ -330,28 +333,28 @@ const syncEditableFields = () => {
 };
 
 const startTitleEdit = async () => {
-  if (!isAuthenticated.value) return;
+  if (!isSuperuser.value) return;
   isEditingTitle.value = true;
   pendingTitle.value = localTitle.value;
   await nextTick();
 };
 
 const startLocationEdit = async () => {
-  if (!isAuthenticated.value) return;
+  if (!isSuperuser.value) return;
   isEditingLocation.value = true;
   pendingLocation.value = localLocation.value;
   await nextTick();
 };
 
 const queueTitleSave = () => {
-  if (!isAuthenticated.value || !props.photo?.id) return;
+  if (!isSuperuser.value || !props.photo?.id) return;
   clearTimeout(titleSaveTimer.value);
   const photoId = props.photo.id;
   titleSaveTimer.value = setTimeout(async () => {
     const newTitle = pendingTitle.value.trim();
     if (newTitle === localTitle.value) return;
     try {
-      const updated = await pb.collection('photos').update(photoId, {
+      const updated = await pb.collection(GALLERY_COLLECTIONS.photos).update(photoId, {
         title: newTitle
       });
       localTitle.value = updated?.title ?? newTitle;
@@ -362,14 +365,14 @@ const queueTitleSave = () => {
 };
 
 const queueLocationSave = () => {
-  if (!isAuthenticated.value || !props.photo?.id) return;
+  if (!isSuperuser.value || !props.photo?.id) return;
   clearTimeout(locationSaveTimer.value);
   const photoId = props.photo.id;
   locationSaveTimer.value = setTimeout(async () => {
     const newLocation = pendingLocation.value.trim();
     if (newLocation === localLocation.value) return;
     try {
-      const updated = await pb.collection('photos').update(photoId, {
+      const updated = await pb.collection(GALLERY_COLLECTIONS.photos).update(photoId, {
         location: newLocation
       });
       localLocation.value = updated?.location ?? newLocation;
@@ -411,7 +414,7 @@ const onMetadataToggle = (event) => {
 const loadPhotoDetails = async () => {
   if (!props.photo?.id) return;
   try {
-    const record = await pb.collection('photos').getOne(props.photo.id, { expand: 'tags' });
+    const record = await pb.collection(GALLERY_COLLECTIONS.photos).getOne(props.photo.id, { expand: 'tags' });
     tags.value = record.expand?.tags || [];
     if (!isEditingTitle.value) {
       localTitle.value = record.title || '';
@@ -427,7 +430,7 @@ const loadPhotoDetails = async () => {
 };
 
 const addTag = async () => {
-  if (!isAuthenticated.value) return;
+  if (!isSuperuser.value) return;
   const name = tagInput.value.trim().toLowerCase();
   if (!name) return;
   const safeName = name.replace(/"/g, '\\"');
@@ -435,9 +438,9 @@ const addTag = async () => {
   try {
     let tagRecord;
     try {
-      tagRecord = await pb.collection('tags').getFirstListItem(`name = "${safeName}"`);
+      tagRecord = await pb.collection(GALLERY_COLLECTIONS.tags).getFirstListItem(`name = "${safeName}"`);
     } catch (error) {
-      tagRecord = await pb.collection('tags').create({
+      tagRecord = await pb.collection(GALLERY_COLLECTIONS.tags).create({
         name,
         user: pb.authStore.record?.id
       });
@@ -445,7 +448,7 @@ const addTag = async () => {
 
     if (!tags.value.some(tag => tag.id === tagRecord.id)) {
       const updatedTags = [...tags.value, tagRecord];
-      await pb.collection('photos').update(props.photo.id, {
+      await pb.collection(GALLERY_COLLECTIONS.photos).update(props.photo.id, {
         tags: updatedTags.map(tag => tag.id)
       });
       tags.value = updatedTags;
@@ -458,10 +461,10 @@ const addTag = async () => {
 };
 
 const removeTag = async (tag) => {
-  if (!isAuthenticated.value) return;
+  if (!isSuperuser.value) return;
   try {
     const updatedTags = tags.value.filter(existing => existing.id !== tag.id);
-    await pb.collection('photos').update(props.photo.id, {
+    await pb.collection(GALLERY_COLLECTIONS.photos).update(props.photo.id, {
       tags: updatedTags.map(existing => existing.id)
     });
     tags.value = updatedTags;
@@ -474,7 +477,7 @@ const removeTag = async (tag) => {
 const openTag = (tag) => {
   if (!tag?.name) return;
   close();
-  router.push(`/tags/${encodeURIComponent(tag.name)}`);
+  router.push(toGalleryPath(`/tags/${encodeURIComponent(tag.name)}`));
 };
 
 const loadFullSize = () => {

@@ -63,49 +63,78 @@
 </template>
 
 <script setup>
-  import { ref } from 'vue';
+  import { ref, computed } from 'vue';
   import { pb, getSchema, Utils } from '#imports';
+  import { authUtils } from '~/utils/auth';
+  import { resolveEditCollection } from '~/utils/collections';
   import { useRoute } from 'vue-router';
   const route = useRoute();
+  const { toLearnPath } = useLearnRoutes();
+  const { toMerchPath } = useMerchRoutes();
   const isLoaded = ref(false);
   const isSuccess = ref(false);
   const isConfirm = ref(false);
+  const createdItemId = ref('');
   const schema = ref({});
   const data = ref({});
 
   const type = route.params.type;
   const id = route.params.id;
+  const normalizedType = String(type || '').toLowerCase();
+  const normalizedId = id ? String(id) : '';
+  const isSuperuser = computed(() => authUtils.isSuperuser());
+  const currentUserId = computed(() => String(pb.authStore.record?.id || ''));
+  const isEditAllowed = computed(() => {
+    if (isSuperuser.value) return true;
+    if (!pb.authStore.isValid) return false;
+    if (normalizedType !== 'users') return false;
+    return !!normalizedId && normalizedId === currentUserId.value;
+  });
+  const collectionName = resolveEditCollection(String(type));
 
   // the following are used when creating a new item and the item is related to another item
   const field = route.query.field; // the field that this item is occupying
   const collection = route.query.collection; // the collection that this item is related to
   const relationid = route.query.relationid; // the id of the item that this item is related to
   let prefill = route.query.prefill; // the id of the item that this item is related to
-  if(prefill) prefill = JSON.parse(decodeURIComponent(prefill));
-
-  // the following is a query parameter to 'filter' the form to only show certain fields. This allows for more control over forms.
-  const filter = route.query.filter;
-  // Filter form fields by query params
-  if(filter) {
-    let filterArray = filter.split(",");
-    const filteredForm = Object.fromEntries(
-      Object.entries(formSchema).filter(([key]) => filterArray.includes(key))
-    );
-    formSchema = filteredForm;
+  if (prefill) {
+    try {
+      prefill = JSON.parse(decodeURIComponent(String(prefill)));
+    } catch {
+      prefill = null;
+    }
   }
 
   // Check if the type is in the array of non-deletable types
   const isDeletionAllowed = !(await getSchema('notdeletable')).includes(type);
   let formSchema = await getSchema(type);
+
+  // the following is a query parameter to 'filter' the form to only show certain fields. This allows for more control over forms.
+  const filter = route.query.filter;
+  // Filter form fields by query params
+  if(filter) {
+    let filterArray = String(filter).split(",");
+    const filteredForm = Object.fromEntries(
+      Object.entries(formSchema).filter(([key]) => filterArray.includes(key))
+    );
+    formSchema = filteredForm;
+  }
   const isError = ref(false);
   const errorMessage = ref('')
 
   const init = async () => {
+    if (!isEditAllowed.value) {
+      await navigateTo('/');
+      return;
+    }
+
     if (id) {
       // If there is an id, get the record
-      const record = await pb.collection(type).getOne(id);
+      const record = await pb.collection(collectionName).getOne(String(id));
       // Set the data to the record using schema keys
       populateFormData(record); 
+    } else if (prefill && typeof prefill === 'object') {
+      populateFormData(prefill);
     }
     
     // add a button to the schema
@@ -115,9 +144,57 @@
     }
   }
 
-  const goBack = () => {
+  const resolveCourseIdFromSection = async (sectionId) => {
+    const normalizedSectionId = String(sectionId || '').trim();
+    if (!normalizedSectionId) return '';
+
+    try {
+      const sectionRecord = await pb.collection('_learn_sections').getOne(normalizedSectionId, {
+        fields: 'course'
+      });
+      return String(sectionRecord?.course || '').trim();
+    } catch (error) {
+      console.error('Failed to resolve course from section:', error);
+      return '';
+    }
+  };
+
+  const goBack = async () => {
     if(type == 'users') {
       window.location.href = '/profile';
+    } else if (type === 'courses') {
+      const courseId = String(normalizedId || createdItemId.value || '').trim();
+      if (courseId) {
+        window.location.href = toLearnPath(`/courses/${encodeURIComponent(courseId)}`);
+      } else {
+        window.location.href = toLearnPath('/courses');
+      }
+    } else if (type === 'sections') {
+      const courseId = String(data.value?.course || prefill?.course || '').trim();
+      if (courseId) {
+        window.location.href = toLearnPath(`/courses/${encodeURIComponent(courseId)}/learn`);
+      } else {
+        window.location.href = toLearnPath('/courses');
+      }
+    } else if (type === 'lessons') {
+      const sectionId = String(data.value?.section || prefill?.section || '').trim();
+      const courseId = await resolveCourseIdFromSection(sectionId);
+      if (courseId) {
+        window.location.href = toLearnPath(`/courses/${encodeURIComponent(courseId)}/learn`);
+      } else {
+        window.location.href = toLearnPath('/courses');
+      }
+    } else if (type === 'modules') {
+      window.location.href = toLearnPath('/admin/modules');
+    } else if (type === 'subscription_tiers') {
+      window.location.href = toLearnPath('/admin/subscription-tiers');
+    } else if (type === 'products') {
+      const slug = String(data.value?.slug || '').trim();
+      if (slug) {
+        window.location.href = toMerchPath(`/products/${encodeURIComponent(slug)}`);
+      } else {
+        window.location.href = toMerchPath('/products');
+      }
     } else {
       window.location.href = `/${type}`;
     }
@@ -130,7 +207,7 @@
 
   const populateFormData = (record) => {
     Object.keys(formSchema).forEach(key => {
-      if(record[key]) {
+      if(record[key] !== undefined && record[key] !== null) {
         if(formSchema[key]?.type == 'date' && 'timezone' in record) {
           // handle dates with timezone
           data.value[key] = Utils.reverseFormatDateWithTimezoneToISO(record[key], record['timezone']);
@@ -142,6 +219,7 @@
   }
 
   const handleSubmit = async () => {
+    if (!isEditAllowed.value) return;
     try {
       if (id) {
         await updateItem();
@@ -202,9 +280,11 @@
     });
 
     // add prefill data
-    if(prefill) {
+    if(prefill && typeof prefill === 'object') {
       Object.keys(prefill).forEach(key => {
-        formData.append(key, prefill[key]);
+        if (!formData.has(key)) {
+          formData.append(key, prefill[key]);
+        }
       });
     }
 
@@ -243,10 +323,11 @@
   }
 
   const updateItem = async () => {
+    if (!isEditAllowed.value) return;
     try {
       const formData = createSharedFormData();
       printFormData(formData);
-      await pb.collection(type).update(id, formData);
+      await pb.collection(collectionName).update(String(id), formData);
       showSuccess();
     } catch (error) {
       showError(error.message || 'Error updating item');
@@ -254,13 +335,15 @@
   }
 
   const createItem = async () => {
+    if (!isEditAllowed.value) return;
     try {
       const formData = createSharedFormData();
 
       // add user relation
       formData.append('user', pb.authStore.record?.id);
 
-      const record = await pb.collection(type).create(formData);
+      const record = await pb.collection(collectionName).create(formData);
+      createdItemId.value = String(record?.id || '');
 
       // the following adds a back-relation if needed (included in url query)
       if(field && collection && relationid) {
@@ -274,6 +357,7 @@
   }
 
   const deleteItem = async () => {
+    if (!isEditAllowed.value) return;
     // Safety check - prevent deletion if type is in nonDeletableTypes
     if (!isDeletionAllowed) {
       console.error('This type cannot be deleted');
@@ -286,12 +370,18 @@
     }
 
     // Delete the item
-    await pb.collection(type).delete(id);
+    await pb.collection(collectionName).delete(String(id));
+    if (type === 'courses') {
+      window.location.href = toLearnPath('/courses');
+      return;
+    }
     goBack();
   }
 
-  init();
-  isLoaded.value = true;
+  await init();
+  if (isEditAllowed.value) {
+    isLoaded.value = true;
+  }
 </script>
 
 <style scoped>
