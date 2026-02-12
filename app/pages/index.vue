@@ -4,10 +4,19 @@ definePageMeta({
 });
 
 const { modules, refreshModules } = useModules();
+const { isSuperuser } = usePermissions();
 const loading = ref(true);
+
+const isLearnMain = computed(() => {
+  return modules.value.some((module) => module.slug === "learn" && module.installed && module.isMain);
+});
 
 const isGalleryMain = computed(() => {
   return modules.value.some((module) => module.slug === "gallery" && module.installed && module.isMain);
+});
+
+const isMerchMain = computed(() => {
+  return modules.value.some((module) => module.slug === "merch" && module.installed && module.isMain);
 });
 
 onMounted(async () => {
@@ -20,7 +29,9 @@ onMounted(async () => {
 </script>
 
 <template>
-  <GalleryPagesMain v-if="isGalleryMain" />
+  <LearnPagesMain v-if="isLearnMain" />
+  <MerchPagesMain v-else-if="isMerchMain" />
+  <GalleryPagesMain v-else-if="isGalleryMain" />
 
   <ion-page v-else>
     <ion-content>
@@ -31,12 +42,12 @@ onMounted(async () => {
             Select a main module in management to make it render at the root path.
           </p>
 
-          <div class="mt-6">
+          <div v-if="isSuperuser" class="mt-6">
             <a
-              href="/manage"
+              href="/modules"
               class="inline-flex items-center rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
             >
-              Open Management
+              Open Modules
             </a>
           </div>
 
