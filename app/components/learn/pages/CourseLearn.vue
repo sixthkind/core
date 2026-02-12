@@ -214,7 +214,7 @@ onMounted(() => {
 
       <div v-else class="flex h-full">
         <!-- Sidebar - Superuser version -->
-        <div v-if="isSuperuser" class="w-80 flex-shrink-0 hidden lg:block">
+        <div v-if="isSuperuser" class="w-80 flex-shrink-0 hidden lg:block lg:pt-20">
           <CoursesCourseSidebarSuperuser
             :course-id="courseId"
             :course-title="course?.title || 'Course'"
@@ -226,7 +226,7 @@ onMounted(() => {
         </div>
 
         <!-- Sidebar - Student version -->
-        <div v-else class="w-80 flex-shrink-0 hidden lg:block">
+        <div v-else class="w-80 flex-shrink-0 hidden lg:block lg:pt-20">
           <CoursesCourseSidebarStudent
             :course-id="courseId"
             :course-title="course?.title || 'Course'"

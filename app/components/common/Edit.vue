@@ -74,6 +74,7 @@
   const isLoaded = ref(false);
   const isSuccess = ref(false);
   const isConfirm = ref(false);
+  const createdItemId = ref('');
   const schema = ref({});
   const data = ref({});
 
@@ -96,7 +97,13 @@
   const collection = route.query.collection; // the collection that this item is related to
   const relationid = route.query.relationid; // the id of the item that this item is related to
   let prefill = route.query.prefill; // the id of the item that this item is related to
-  if(prefill) prefill = JSON.parse(decodeURIComponent(prefill));
+  if (prefill) {
+    try {
+      prefill = JSON.parse(decodeURIComponent(String(prefill)));
+    } catch {
+      prefill = null;
+    }
+  }
 
   // Check if the type is in the array of non-deletable types
   const isDeletionAllowed = !(await getSchema('notdeletable')).includes(type);
@@ -126,6 +133,8 @@
       const record = await pb.collection(collectionName).getOne(String(id));
       // Set the data to the record using schema keys
       populateFormData(record); 
+    } else if (prefill && typeof prefill === 'object') {
+      populateFormData(prefill);
     }
     
     // add a button to the schema
@@ -135,15 +144,46 @@
     }
   }
 
-  const goBack = () => {
+  const resolveCourseIdFromSection = async (sectionId) => {
+    const normalizedSectionId = String(sectionId || '').trim();
+    if (!normalizedSectionId) return '';
+
+    try {
+      const sectionRecord = await pb.collection('_learn_sections').getOne(normalizedSectionId, {
+        fields: 'course'
+      });
+      return String(sectionRecord?.course || '').trim();
+    } catch (error) {
+      console.error('Failed to resolve course from section:', error);
+      return '';
+    }
+  };
+
+  const goBack = async () => {
     if(type == 'users') {
       window.location.href = '/profile';
     } else if (type === 'courses') {
-      window.location.href = toLearnPath('/admin/courses');
+      const courseId = String(normalizedId || createdItemId.value || '').trim();
+      if (courseId) {
+        window.location.href = toLearnPath(`/courses/${encodeURIComponent(courseId)}`);
+      } else {
+        window.location.href = toLearnPath('/courses');
+      }
     } else if (type === 'sections') {
-      window.location.href = toLearnPath('/admin/sections');
+      const courseId = String(data.value?.course || prefill?.course || '').trim();
+      if (courseId) {
+        window.location.href = toLearnPath(`/courses/${encodeURIComponent(courseId)}/learn`);
+      } else {
+        window.location.href = toLearnPath('/courses');
+      }
     } else if (type === 'lessons') {
-      window.location.href = toLearnPath('/admin/lessons');
+      const sectionId = String(data.value?.section || prefill?.section || '').trim();
+      const courseId = await resolveCourseIdFromSection(sectionId);
+      if (courseId) {
+        window.location.href = toLearnPath(`/courses/${encodeURIComponent(courseId)}/learn`);
+      } else {
+        window.location.href = toLearnPath('/courses');
+      }
     } else if (type === 'modules') {
       window.location.href = toLearnPath('/admin/modules');
     } else if (type === 'subscription_tiers') {
@@ -167,7 +207,7 @@
 
   const populateFormData = (record) => {
     Object.keys(formSchema).forEach(key => {
-      if(record[key]) {
+      if(record[key] !== undefined && record[key] !== null) {
         if(formSchema[key]?.type == 'date' && 'timezone' in record) {
           // handle dates with timezone
           data.value[key] = Utils.reverseFormatDateWithTimezoneToISO(record[key], record['timezone']);
@@ -240,9 +280,11 @@
     });
 
     // add prefill data
-    if(prefill) {
+    if(prefill && typeof prefill === 'object') {
       Object.keys(prefill).forEach(key => {
-        formData.append(key, prefill[key]);
+        if (!formData.has(key)) {
+          formData.append(key, prefill[key]);
+        }
       });
     }
 
@@ -301,6 +343,7 @@
       formData.append('user', pb.authStore.record?.id);
 
       const record = await pb.collection(collectionName).create(formData);
+      createdItemId.value = String(record?.id || '');
 
       // the following adds a back-relation if needed (included in url query)
       if(field && collection && relationid) {
@@ -328,6 +371,10 @@
 
     // Delete the item
     await pb.collection(collectionName).delete(String(id));
+    if (type === 'courses') {
+      window.location.href = toLearnPath('/courses');
+      return;
+    }
     goBack();
   }
 
